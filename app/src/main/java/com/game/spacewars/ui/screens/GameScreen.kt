@@ -1,7 +1,6 @@
 package com.game.spacewars.ui.screens
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -17,14 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.game.spacewars.Controller.PlayerController
-import com.game.spacewars.Game.createEnemyFormation
-import com.game.spacewars.Game.generateEnemy
-import com.game.spacewars.Game.removeBottomEnemies
-import com.game.spacewars.Game.resolveBulletEnemyCollisions
-import com.game.spacewars.Game.resolvePlayerEnemyCollisions
-import com.game.spacewars.Game.updateBullets
-import com.game.spacewars.Game.updateEnemiesHorizontal
-import com.game.spacewars.Model.Bullet
+import com.game.spacewars.Engine.GameEngine
 import com.game.spacewars.Model.Player
 import com.game.spacewars.ui.components.GameActionControls
 import com.game.spacewars.ui.components.GameCanvasView
@@ -35,109 +27,66 @@ import kotlinx.coroutines.delay
 @Composable
 fun GameScreen() {
     val playerController = remember { PlayerController() }
+    val gameEngine = remember { GameEngine() }
+    var gameState by remember { mutableStateOf(gameEngine.createInitialState()) }
 
-    var gameStarted by remember { mutableStateOf(false) }
-    var playerX by remember { mutableStateOf(0f) }
-    var playerY by remember { mutableStateOf(0f) }
-    var playerInitialized by remember { mutableStateOf(false) }
-    var screenWidth by remember { mutableStateOf(0f) }
-    var screenHeight by remember { mutableStateOf(0f) }
-    var score by remember { mutableStateOf(0) }
-    var lives by remember { mutableStateOf(3) }
-    var gameOver by remember { mutableStateOf(false) }
+    fun buildPlayer(): Player = Player(
+        x = gameState.playerX,
+        y = gameState.playerY,
+        lives = gameState.lives
+    )
 
-    var enemies by remember { mutableStateOf(createEnemyFormation()) }
-    var enemyDirection by remember { mutableStateOf(1f) }
-    var bullets by remember { mutableStateOf(listOf<Bullet>()) }
+    fun restartMatch() {
+        val (startX, startY) = playerController.initialPosition(
+            screenWidth = gameState.screenWidth,
+            screenHeight = gameState.screenHeight
+        )
+        gameState = gameEngine.restartGame(
+            state = gameState,
+            initialPlayerX = startX,
+            initialPlayerY = startY
+        )
+    }
 
-    LaunchedEffect(gameStarted) {
-        while (gameStarted) {
-            bullets = bullets + playerController.fireBullet(
-                Player(x = playerX, y = playerY, lives = lives)
-            )
+    // Disparo automático del jugador mientras la partida esté activa
+    LaunchedEffect(gameState.gameStarted) {
+        while (gameState.gameStarted) {
+            val bullet = playerController.fireBullet(buildPlayer())
+            gameState = gameEngine.addBullet(state = gameState, bullet = bullet)
             delay(350L)
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    // Ciclo de avance de proyectiles
+    LaunchedEffect(gameState.gameStarted) {
+        while (gameState.gameStarted) {
             delay(16L)
-            if (gameStarted) {
-                bullets = updateBullets(bullets = bullets)
-            }
+            gameState = gameEngine.stepBullets(state = gameState)
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
+    // Ciclo de movimiento horizontal y descenso de enemigos
+    LaunchedEffect(gameState.gameStarted) {
+        while (gameState.gameStarted) {
             delay(30L)
-            if (gameStarted && screenWidth > 0f && enemies.isNotEmpty()) {
-                val (updatedEnemies, nextDirection) = updateEnemiesHorizontal(
-                    enemies = enemies,
-                    currentDirection = enemyDirection,
-                    screenWidth = screenWidth
-                )
-                enemies = updatedEnemies
-                enemyDirection = nextDirection
-            }
+            gameState = gameEngine.stepEnemiesHorizontal(state = gameState)
         }
     }
 
-    LaunchedEffect(gameStarted) {
-        while (gameStarted) {
-            val (remainingBullets, afterBulletHits, updatedScore) = resolveBulletEnemyCollisions(
-                bullets = bullets,
-                enemies = enemies,
-                currentScore = score
-            )
-            bullets = remainingBullets
-            enemies = afterBulletHits
-            score = updatedScore
-
-            val currentPlayer = Player(x = playerX, y = playerY, lives = lives)
-            val (updatedPlayer, afterShipHits) = resolvePlayerEnemyCollisions(
-                player = currentPlayer,
-                enemies = enemies
-            )
-            enemies = afterShipHits
-            lives = updatedPlayer.lives
-
-            if (lives == 0) {
-                gameStarted = false
-                gameOver = true
-            }
-
-            if (screenHeight > 0f) {
-                enemies = removeBottomEnemies(
-                    enemies = enemies,
-                    screenHeight = screenHeight
-                )
-            }
-
+    // Ciclo de colisiones, puntuación, vidas y fin de partida
+    LaunchedEffect(gameState.gameStarted) {
+        while (gameState.gameStarted) {
+            gameState = gameEngine.stepCollisionsAndRules(state = gameState)
             delay(16L)
         }
     }
 
-    LaunchedEffect(gameStarted) {
-        while (gameStarted) {
+    // Ciclo de aparición de enemigos
+    LaunchedEffect(gameState.gameStarted) {
+        while (gameState.gameStarted) {
             delay(100L)
-            if (enemies.size <= 8 && screenWidth > 0f) {
-                enemies = enemies + generateEnemy(screenWidth = screenWidth)
-            }
+            gameState = gameEngine.spawnEnemyIfNeeded(state = gameState)
         }
-    }
-
-    fun restGame() {
-        score = 0
-        lives = 3
-        bullets = emptyList()
-        enemies = createEnemyFormation(screenWidth = screenWidth, screenHeight = screenHeight)
-        enemyDirection = 1f
-        val (startX, startY) = playerController.initialPosition(screenWidth, screenHeight)
-        playerX = startX
-        playerY = startY
-        gameOver = false
-        gameStarted = true
     }
 
     Column(
@@ -147,60 +96,59 @@ fun GameScreen() {
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        GameHud(score = score, lives = lives)
-
-        GameStatusBanner(
-            gameStarted = gameStarted,
-            gameOver = gameOver
+        GameHud(
+            score = gameState.score,
+            lives = gameState.lives
         )
 
-        Box(
+        GameStatusBanner(
+            gameStarted = gameState.gameStarted,
+            gameOver = gameState.gameOver
+        )
+
+        GameCanvasView(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f)
-        ) {
-            GameCanvasView(
-                playerX = playerX,
-                playerY = playerY,
-                enemies = enemies,
-                bullets = bullets,
-                onSizeChanged = { width, height ->
-                    screenWidth = width
+                .weight(1f),
+            playerX = gameState.playerX,
+            playerY = gameState.playerY,
+            enemies = gameState.enemies,
+            bullets = gameState.bullets,
+            onSizeChanged = { width, height ->
+                val (startX, startY) = playerController.initialPosition(
+                    screenWidth = width,
                     screenHeight = height
-                    if (!playerInitialized) {
-                        val (startX, startY) = playerController.initialPosition(
-                            screenWidth = screenWidth,
-                            screenHeight = screenHeight
-                        )
-                        playerX = startX
-                        playerY = startY
-                        enemies = createEnemyFormation(
-                            screenWidth = screenWidth,
-                            screenHeight = screenHeight
-                        )
-                        playerInitialized = true
-                    }
-                },
-                onDrag = { dragX, dragY ->
-                    val movedPlayer = playerController.movePlayer(
-                        player = Player(x = playerX, y = playerY, lives = lives),
-                        dragX = dragX,
-                        dragY = dragY,
-                        screenWidth = screenWidth,
-                        screenHeight = screenHeight,
-                        canMove = gameStarted
-                    )
-                    playerX = movedPlayer.x
-                    playerY = movedPlayer.y
-                }
-            )
-        }
+                )
+                gameState = gameEngine.updateScreenSize(
+                    state = gameState,
+                    width = width,
+                    height = height,
+                    initialPlayerX = startX,
+                    initialPlayerY = startY
+                )
+            },
+            onDrag = { dragX, dragY ->
+                val movedPlayer = playerController.movePlayer(
+                    player = buildPlayer(),
+                    dragX = dragX,
+                    dragY = dragY,
+                    screenWidth = gameState.screenWidth,
+                    screenHeight = gameState.screenHeight,
+                    canMove = gameState.gameStarted
+                )
+                gameState = gameEngine.updatePlayerPosition(
+                    state = gameState,
+                    newX = movedPlayer.x,
+                    newY = movedPlayer.y
+                )
+            }
+        )
 
         GameActionControls(
-            gameStarted = gameStarted,
-            gameOver = gameOver,
-            onStart = { gameStarted = true },
-            onRestart = { restGame() }
+            gameStarted = gameState.gameStarted,
+            gameOver = gameState.gameOver,
+            onStart = { gameState = gameEngine.startGame(state = gameState) },
+            onRestart = { restartMatch() }
         )
     }
 }
