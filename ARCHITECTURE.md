@@ -72,3 +72,32 @@ Para evitar temporizadores dispersos y ciclos independientes descoordinados (obj
 * **Ciclo coordinado y no bloqueante:** En Kotlin y Jetpack Compose se utilizan corrutinas vinculadas al estado activo de la partida (`gameState.gameStarted`), evitando bloquear el hilo principal y deteniendo cualquier actualización innecesaria cuando el juego no está en curso.
 * **Orden predecible sobre estado inmutable:** Cada actualización pasa por `GameEngine`, que aplica de forma secuencial las transiciones sobre `GameState` apoyándose en `GameLogic` y `PlayerController`, garantizando consistencia entre proyectiles, enemigos, colisiones y reglas.
 * **Sincronización reactiva con la UI:** `GameState` funciona como puente único entre la simulación y el renderizado; al generarse un nuevo estado, Compose actualiza la escena en pantalla (`GameCanvasView`, `GameHud`, `GameStatusBanner` y controles) sin mezclar lógica de simulación con el dibujo.
+
+---
+
+## 7. Procesos periódicos y orden de ejecución por ciclo
+
+### Desplazamiento de elementos
+
+* **Nave:** Desplazamiento controlado por entrada del jugador dentro de los límites del escenario.
+* **Proyectiles:** Avance continuo vertical hacia arriba hasta salir de pantalla.
+* **Enemigos:** Desplazamiento horizontal, rebote/descenso en bordes laterales y retiro al llegar abajo.
+* **Asteroides:** Trayectorias continuas por el escenario como obstáculos móviles en cada ciclo.
+* **Power-ups:** Movimiento progresivo en pantalla disponible para recolección antes de salir del límite.
+* **Jefes:** Patrones de desplazamiento propios (laterales, de entrada o por fases) actualizados en cada ciclo del juego.
+
+### Procesos del ciclo y reglas
+
+* **Evaluación de colisiones:** Impactos entre proyectiles y objetivos (enemigos, asteroides, jefes), colisiones de amenazas contra la nave y recolección de power-ups.
+* **Temporizadores de efectos:** Seguimiento y expiración periódica de mejoras o estados temporales activos durante la partida.
+* **Generación de elementos:** Aparición controlada de enemigos, asteroides, power-ups y jefes según reglas y límites del juego.
+* **Limpieza fuera de límites:** Depuración de proyectiles, enemigos, asteroides y power-ups que salgan del área visible o queden inactivos.
+
+### Secuencia ordenada por ciclo
+
+1. **Temporizadores y estado activo:** Actualizar duraciones de efectos y confirmar que el juego está en ejecución activa.
+2. **Nave y disparos:** Resolver posición de la nave dentro de límites y generación de proyectiles.
+3. **Desplazamiento de entidades:** Mover proyectiles, enemigos, asteroides, power-ups y jefes en el ciclo actual.
+4. **Generación:** Incorporar nuevos elementos según las reglas y topes permitidos.
+5. **Colisiones y reglas:** Resolver impactos, recolección de mejoras, puntuación y vidas.
+6. **Limpieza y cierre de paso:** Depurar elementos fuera de límites o eliminados y evaluar condiciones de `Game Over` antes de renderizar.
