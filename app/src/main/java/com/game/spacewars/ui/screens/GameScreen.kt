@@ -6,15 +6,19 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.game.spacewars.Controller.PlayerController
 import com.game.spacewars.Engine.GameEngine
 import com.game.spacewars.Model.Player
@@ -22,77 +26,111 @@ import com.game.spacewars.ui.components.GameActionControls
 import com.game.spacewars.ui.components.GameCanvasView
 import com.game.spacewars.ui.components.GameHud
 import com.game.spacewars.ui.components.GameStatusBanner
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 @Composable
 fun GameScreen() {
     val playerController = remember { PlayerController() }
     val gameEngine = remember { GameEngine() }
-    var gameState by remember { mutableStateOf(gameEngine.createInitialState()) }
+    val scope = rememberCoroutineScope()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val gameState by gameEngine.uiState.collectAsState()
 
-    fun buildPlayer(): Player = Player(
+    val isGameActive = gameState.gameStarted && !gameState.gameOver
+
+    fun currentPlayer(): Player = Player(
         x = gameState.playerX,
         y = gameState.playerY,
         lives = gameState.lives
     )
 
-    fun restartMatch() {
+    fun handleStart() {
+        gameEngine.startGame()
+    }
+
+    fun handleRestart() {
         val (startX, startY) = playerController.initialPosition(
             screenWidth = gameState.screenWidth,
             screenHeight = gameState.screenHeight
         )
-        gameState = gameEngine.restartGame(
-            state = gameState,
+        gameEngine.restartGame(
             initialPlayerX = startX,
             initialPlayerY = startY
         )
     }
 
-    // Disparo automático del jugador mientras la partida esté activa
-    LaunchedEffect(gameState.gameStarted) {
-        while (gameState.gameStarted) {
-            val bullet = playerController.fireBullet(buildPlayer())
-            gameState = gameEngine.addBullet(state = gameState, bullet = bullet)
-            delay(350L)
+    fun handleScreenSizeChanged(width: Float, height: Float) {
+        val (startX, startY) = playerController.initialPosition(
+            screenWidth = width,
+            screenHeight = height
+        )
+        gameEngine.updateScreenSize(
+            width = width,
+            height = height,
+            initialPlayerX = startX,
+            initialPlayerY = startY
+        )
+    }
+
+    fun handlePlayerDrag(dragX: Float, dragY: Float) {
+        if (!isGameActive) return
+        val movedPlayer = playerController.movePlayer(
+            player = currentPlayer(),
+            dragX = dragX,
+            dragY = dragY,
+            screenWidth = gameState.screenWidth,
+            screenHeight = gameState.screenHeight,
+            canMove = isGameActive
+        )
+        gameEngine.updatePlayerPosition(
+            newX = movedPlayer.x,
+            newY = movedPlayer.y
+        )
+    }
+
+    // Coordina el bucle periódico solo cuando la partida se encuentra activa
+    LaunchedEffect(isGameActive) {
+        if (isGameActive) {
+            gameEngine.startLoop(
+                scope = scope,
+                tickDelayMs = GameEngine.DEFAULT_TICK_DELAY_MS
+            )
+        } else {
+            gameEngine.stopLoop()
         }
     }
 
-    // Ciclo de avance de proyectiles
-    LaunchedEffect(gameState.gameStarted) {
-        while (gameState.gameStarted) {
-            delay(16L)
-            gameState = gameEngine.stepBullets(state = gameState)
+    // Detiene el bucle y pausa la partida activa cuando la app pasa a segundo plano o se bloquea la pantalla
+    DisposableEffect(lifecycleOwner, gameEngine) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP || event == Lifecycle.Event.ON_PAUSE) {
+                scope.launch {
+                    if (gameEngine.isSimulationActive(gameEngine.currentState)) {
+                        gameEngine.pauseGame()
+                    }
+                    gameEngine.stopLoop()
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 
-    // Ciclo de movimiento horizontal y descenso de enemigos
-    LaunchedEffect(gameState.gameStarted) {
-        while (gameState.gameStarted) {
-            delay(30L)
-            gameState = gameEngine.stepEnemiesHorizontal(state = gameState)
-        }
-    }
-
-    // Ciclo de colisiones, puntuación, vidas y fin de partida
-    LaunchedEffect(gameState.gameStarted) {
-        while (gameState.gameStarted) {
-            gameState = gameEngine.stepCollisionsAndRules(state = gameState)
-            delay(16L)
-        }
-    }
-
-    // Ciclo de aparición de enemigos
-    LaunchedEffect(gameState.gameStarted) {
-        while (gameState.gameStarted) {
-            delay(100L)
-            gameState = gameEngine.spawnEnemyIfNeeded(state = gameState)
+    // Detiene cualquier ciclo pendiente cuando la pantalla abandona la composición
+    DisposableEffect(gameEngine) {
+        onDispose {
+            scope.launch {
+                gameEngine.stopLoop()
+            }
         }
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Black)
+            .background(Color(0xFF04060C))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
@@ -114,41 +152,15 @@ fun GameScreen() {
             playerY = gameState.playerY,
             enemies = gameState.enemies,
             bullets = gameState.bullets,
-            onSizeChanged = { width, height ->
-                val (startX, startY) = playerController.initialPosition(
-                    screenWidth = width,
-                    screenHeight = height
-                )
-                gameState = gameEngine.updateScreenSize(
-                    state = gameState,
-                    width = width,
-                    height = height,
-                    initialPlayerX = startX,
-                    initialPlayerY = startY
-                )
-            },
-            onDrag = { dragX, dragY ->
-                val movedPlayer = playerController.movePlayer(
-                    player = buildPlayer(),
-                    dragX = dragX,
-                    dragY = dragY,
-                    screenWidth = gameState.screenWidth,
-                    screenHeight = gameState.screenHeight,
-                    canMove = gameState.gameStarted
-                )
-                gameState = gameEngine.updatePlayerPosition(
-                    state = gameState,
-                    newX = movedPlayer.x,
-                    newY = movedPlayer.y
-                )
-            }
+            onSizeChanged = ::handleScreenSizeChanged,
+            onDrag = ::handlePlayerDrag
         )
 
         GameActionControls(
             gameStarted = gameState.gameStarted,
             gameOver = gameState.gameOver,
-            onStart = { gameState = gameEngine.startGame(state = gameState) },
-            onRestart = { restartMatch() }
+            onStart = ::handleStart,
+            onRestart = ::handleRestart
         )
     }
 }
